@@ -1,0 +1,164 @@
+{
+  "rules": [
+    {
+      "no": "7-1",
+      "category": "PCB",
+      "description": "PCB TOP면에 IC의 80% 이상의 부품을 배치 되어 있는가?",
+      "ruleType": "TopComponentRatio",
+      "parameters": { "minTopRatio": 0.8 },
+      "enabled": true
+    },
+    {
+      "no": "7-2",
+      "category": "PCB",
+      "description": "수정소자는 IC와 최대한 가깝게 위치 되어 있는가?",
+      "ruleType": "CrystalIcProximity",
+      "parameters": { "maxDistanceMm": 15.0 },
+      "enabled": true
+    },
+    {
+      "no": "7-3",
+      "category": "PCB",
+      "description": "FG와 연결되지 않는 나사홀의 TOP면은 CUT OFF되어 있는가?",
+      "ruleType": "NonFgMountingHoleCutoff",
+      "parameters": { "cutoffRadiusMm": 1.0, "mountingHoleMinDia": 2.5 },
+      "enabled": true
+    },
+    {
+      "no": "7-4",
+      "category": "PCB",
+      "description": "보드 외곽 0.5mm 주위로 Copper CUT-OFF 되어 있는가?",
+      "ruleType": "BoardEdgeClearance",
+      "parameters": { "minDistance": 0.5 },
+      "enabled": true
+    },
+    {
+      "no": "7-8",
+      "category": "PCB",
+      "description": "커넥터의 오삽을 방지하기 위해, 1번핀 위치와 방향은 표시되어 있는가?",
+      "ruleType": "ConnectorPin1Marking",
+      "parameters": { "searchRadiusMm": 2.0 },
+      "enabled": true
+    },
+    {
+      "no": "7-9",
+      "category": "PCB",
+      "description": "DIP Type 부품이 삽입되는 Through Hole 주변에 GND Copper가 가까이 있어, 부품 삽입 시 손상될 위험은 없는가?",
+      "ruleType": "DipHoleClearance",
+      "parameters": { "minClearance": 0.15, "componentSearchRadius": 15.0 },
+      "enabled": true
+    },
+    {
+      "no": "7-11",
+      "category": "PCB",
+      "description": "Via 홀의 사이즈는 배선 굵기 별로 적절한가?",
+      "ruleType": "ViaToTraceWidthRatio",
+      "parameters": { "minViaToTraceRatio": 0.5, "searchRadiusMm": 1.0 },
+      "enabled": true
+    },
+    {
+      "no": "7-12",
+      "category": "PCB",
+      "description": "0.8mm Pitch 이상의 BGA 내부는 0.25mm Hole이 사용되었는가?",
+      "ruleType": "MinViaSize",
+      "parameters": { "minDiameter": 0.25 },
+      "enabled": true
+    },
+    {
+      "no": "7-13",
+      "category": "PCB",
+      "description": "BGA영역을 제외한 부분의 Via Size는 0.3mm 이상인가?",
+      "ruleType": "MinViaSize",
+      "parameters": { "minDiameter": 0.3 },
+      "enabled": true
+    },
+    {
+      "no": "7-14",
+      "category": "PCB",
+      "description": "신호라인상 0.3mm 패턴의 Via는 0.3mm 이상, 0.5mm 패턴의 Via는 0.4mm 이상, 0.7mm 패턴의 Via는 0.5mm 이상인가?",
+      "ruleType": "TraceWidthViaSize",
+      "parameters": { "tier0_trace": 0.3, "tier0_via": 0.3, "tier1_trace": 0.5, "tier1_via": 0.4, "tier2_trace": 0.7, "tier2_via": 0.5, "searchRadiusMm": 0.5 },
+      "enabled": true
+    },
+    {
+      "no": "7-15",
+      "category": "PCB",
+      "description": "수정소자 아랫부분은 배선 금지 영역으로 지정되어 있는가?",
+      "ruleType": "NoCopperUnderCrystal",
+      "parameters": { "footprintSizeMm": 5.0 },
+      "enabled": true
+    },
+    {
+      "no": "7-17",
+      "category": "PCB",
+      "description": "같은 Layer에서 배선의 방향이 최대한 같은 방향으로 배선이 되어 있는가?",
+      "ruleType": "TraceDirectionConsistency",
+      "parameters": { "dominantAngleThresholdDeg": 30.0, "minDominantRatio": 0.6 },
+      "enabled": true
+    },
+    {
+      "no": "7-18",
+      "category": "PCB",
+      "description": "FG와 Bead,저항과 연결되는 패턴 굵기는 적절한 굵기이고 소자의 앞단과 뒷단의 굵기는 동일하게 배선 되었는가?",
+      "ruleType": "BeadTraceWidth",
+      "parameters": { "minTraceWidthMm": 0.3, "searchRadiusMm": 3.0 },
+      "enabled": true
+    },
+    {
+      "no": "7-20",
+      "category": "PCB",
+      "description": "배선된 패턴이 IC나 커넥터 홀, 패드를 통과하면서 패턴굵기가 급격하게 좁아지지 않았는가?",
+      "ruleType": "TraceWidthConsistency",
+      "parameters": { "maxWidthChangeRatio": 2.0, "searchRadius": 0.1, "padExcludeRadius": 1.0 },
+      "enabled": true
+    },
+    {
+      "no": "7-21",
+      "category": "PCB",
+      "description": "Silk안에 부품이 정 위치 되어 있고 부품 실장 시 Ref. Number가 쉽게 판별 되는가?",
+      "ruleType": "SilkscreenComponentMarking",
+      "parameters": { "searchRadiusMm": 3.0, "minPrimitivesNearby": 1.0 },
+      "enabled": true
+    },
+    {
+      "no": "7-24",
+      "category": "PCB",
+      "description": "Chip 저항 및 캐패시터의 패드 사이는 Silk인쇄를 통해 납쇼트를 방지할 수 있도록 처리 되었는가?",
+      "ruleType": "ChipPadSolderMask",
+      "parameters": { "expectedDamWidthMm": 0.15 },
+      "enabled": true
+    },
+    {
+      "no": "7-25",
+      "category": "PCB",
+      "description": "수정소자와 같이 외부 충격에 의해 쉽게 파손될 수 있는 부품은 SMD 타입을 사용하거나 진동에 대비한 처리가 되어 있는가?",
+      "ruleType": "CrystalSmdType",
+      "parameters": { "searchRadiusMm": 3.0 },
+      "enabled": true
+    },
+    {
+      "no": "7-31",
+      "category": "PCB",
+      "description": "PCB 지지대간 거리가 180mm 이상 시 커넥터 체결에 의한 PCB 휨방지를 위해 고정홀이나 지지대가 추가되었는가?",
+      "ruleType": "BoardWarpPrevention",
+      "parameters": { "boardSizeThresholdMm": 180.0, "minHoles": 4.0, "mountingHoleMinDia": 2.5 },
+      "enabled": true
+    },
+    {
+      "no": "7-32",
+      "category": "PCB",
+      "description": "고정홀과 고정홀 인근 패턴 혹은 카파는 볼트 조립시 간섭이 발생하지 않을 정도의 Clearance 최소 2mm 이상 확보 되었는가?",
+      "ruleType": "MountingHoleClearance",
+      "parameters": { "minClearance": 2.0, "mountingHoleMinDia": 2.5 },
+      "enabled": true
+    },
+    {
+      "no": "7-34",
+      "category": "PCB",
+      "description": "DIP TYPE BOT LEAD 주변 10mm 이내에 실장되는 부품이 있는가? (Soldering 간섭으로 인한 마진 확보)",
+      "ruleType": "DipBotLeadClearance",
+      "parameters": { "minClearanceMm": 10.0 },
+      "enabled": true
+    }
+  ]
+}

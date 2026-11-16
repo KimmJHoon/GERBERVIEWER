@@ -1,0 +1,101 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:GerberViewer.ViewModels"
+             x:Class="GerberViewer.Views.SettingsView"
+             x:DataType="vm:SettingsViewModel">
+
+  <Border Background="#1A1A1A" Padding="16">
+    <DockPanel>
+
+      <!-- 상단: 파일 경로 설정 -->
+      <Border DockPanel.Dock="Top" Background="#252525" CornerRadius="6" Padding="16" Margin="0,0,0,12">
+        <StackPanel Spacing="12">
+          <TextBlock Text="파일 경로 설정" FontSize="16" FontWeight="Bold" Foreground="#DDD"/>
+
+          <!-- ASC 파일 -->
+          <DockPanel>
+            <TextBlock Text="ASC 파일:" Foreground="#AAA" Width="100" VerticalAlignment="Center"/>
+            <Button DockPanel.Dock="Right" Content="찾아보기" Command="{Binding BrowseAscCommand}"
+                    Background="#3A3A3A" Foreground="#CCC" Padding="12,6" CornerRadius="3" BorderThickness="0"
+                    Margin="8,0,0,0"/>
+            <StackPanel>
+              <TextBox Text="{Binding AscFilePath}" IsReadOnly="True"
+                       Background="#2A2A2A" Foreground="#CCC" BorderBrush="#444" Padding="8,6"/>
+              <TextBlock Text="{Binding AscStatus}" Foreground="#888" FontSize="11" Margin="4,2,0,0"/>
+            </StackPanel>
+          </DockPanel>
+
+          <!-- 규칙 JSON 파일 -->
+          <DockPanel>
+            <TextBlock Text="규칙 JSON:" Foreground="#AAA" Width="100" VerticalAlignment="Center"/>
+            <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Spacing="4">
+              <Button Content="찾아보기" Command="{Binding BrowseRulesCommand}"
+                      Background="#3A3A3A" Foreground="#CCC" Padding="12,6" CornerRadius="3" BorderThickness="0"/>
+              <Button Content="새로 만들기" Command="{Binding CreateNewRulesCommand}"
+                      Background="#2E5B2E" Foreground="#CCC" Padding="12,6" CornerRadius="3" BorderThickness="0"/>
+            </StackPanel>
+            <StackPanel>
+              <TextBox Text="{Binding RulesFilePath}" IsReadOnly="True"
+                       Background="#2A2A2A" Foreground="#CCC" BorderBrush="#444" Padding="8,6"/>
+              <TextBlock Text="{Binding RulesStatus}" Foreground="#888" FontSize="11" Margin="4,2,0,0"/>
+            </StackPanel>
+          </DockPanel>
+        </StackPanel>
+      </Border>
+
+      <!-- 하단: 규칙 편집 -->
+      <Border Background="#252525" CornerRadius="6" Padding="16">
+        <DockPanel>
+          <DockPanel DockPanel.Dock="Top" Margin="0,0,0,8">
+            <TextBlock Text="규칙 편집" FontSize="16" FontWeight="Bold" Foreground="#DDD" VerticalAlignment="Center"/>
+            <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Spacing="4">
+              <Button Content="+ 추가" Command="{Binding AddRuleCommand}"
+                      Background="#2E5B2E" Foreground="#CCC" Padding="12,6" CornerRadius="3" BorderThickness="0"/>
+              <Button Content="저장" Command="{Binding SaveRulesCommand}"
+                      Background="#2E4B8B" Foreground="#CCC" Padding="12,6" CornerRadius="3" BorderThickness="0"
+                      FontWeight="Bold"/>
+            </StackPanel>
+          </DockPanel>
+
+          <DataGrid ItemsSource="{Binding Rules}"
+                    AutoGenerateColumns="False"
+                    CanUserSortColumns="True"
+                    CanUserResizeColumns="True"
+                    IsReadOnly="False"
+                    GridLinesVisibility="Horizontal"
+                    BorderThickness="1" BorderBrush="#444"
+                    Background="#1E1E1E" Foreground="#CCC"
+                    RowBackground="#1E1E1E"
+                                        IsVisible="{Binding HasRules}">
+            <DataGrid.Columns>
+              <DataGridCheckBoxColumn Header="활성" Binding="{Binding IsEnabled}" Width="50"/>
+              <DataGridTextColumn Header="NO" Binding="{Binding No}" Width="70"/>
+              <DataGridTextColumn Header="카테고리" Binding="{Binding Category}" Width="80"/>
+              <DataGridTextColumn Header="규칙 설명" Binding="{Binding Description}" Width="*"/>
+              <DataGridTextColumn Header="검사 타입" Binding="{Binding RuleType}" Width="180"/>
+              <DataGridTextColumn Header="파라미터" Binding="{Binding ParameterText}" Width="200"/>
+              <DataGridTemplateColumn Header="" Width="50">
+                <DataGridTemplateColumn.CellTemplate>
+                  <DataTemplate x:DataType="vm:RuleEditItem">
+                    <Button Content="✕" Command="{Binding $parent[DataGrid].((vm:SettingsViewModel)DataContext).RemoveRuleCommand}"
+                            CommandParameter="{Binding}"
+                            Background="Transparent" Foreground="#F44336"
+                            Padding="4,2" BorderThickness="0" FontSize="14" FontWeight="Bold"
+                            HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                  </DataTemplate>
+                </DataGridTemplateColumn.CellTemplate>
+              </DataGridTemplateColumn>
+            </DataGrid.Columns>
+          </DataGrid>
+
+          <!-- 규칙 미로드 시 안내 -->
+          <TextBlock Text="규칙 JSON 파일을 로드하거나 새로 만들어주세요"
+                     Foreground="#666" FontSize="14"
+                     HorizontalAlignment="Center" VerticalAlignment="Center"
+                     IsVisible="{Binding !HasRules}"/>
+        </DockPanel>
+      </Border>
+
+    </DockPanel>
+  </Border>
+</UserControl>

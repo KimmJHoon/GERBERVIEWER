@@ -1,0 +1,40 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        x:Class="GerberViewer.Views.ColorPickerPopup"
+        Title="Pick Color"
+        SizeToContent="WidthAndHeight"
+        CanResize="False"
+        WindowStartupLocation="CenterOwner"
+        SystemDecorations="BorderOnly"
+        Background="#2A2A2A">
+
+  <Border Padding="14" BorderBrush="#555" BorderThickness="1" CornerRadius="6">
+    <StackPanel Spacing="10">
+      <TextBlock Text="Select Layer Color" Foreground="White" FontWeight="Bold" FontSize="14"/>
+
+      <!-- Color grid -->
+      <WrapPanel Name="ColorGrid" Orientation="Horizontal" MaxWidth="260"/>
+
+      <!-- Current → New preview -->
+      <Border Background="#222" CornerRadius="4" Padding="10,8">
+        <Grid ColumnDefinitions="Auto,Auto,Auto,Auto,Auto,*,Auto">
+          <TextBlock Grid.Column="0" Text="Current" Foreground="#999" FontSize="11"
+                     VerticalAlignment="Center" Margin="0,0,6,0"/>
+          <Border Grid.Column="1" Name="CurrentColor" Width="32" Height="32"
+                  CornerRadius="4" BorderBrush="#555" BorderThickness="1"/>
+
+          <TextBlock Grid.Column="2" Text="→" Foreground="#666" FontSize="16"
+                     VerticalAlignment="Center" Margin="10,0"/>
+
+          <TextBlock Grid.Column="3" Text="New" Foreground="#999" FontSize="11"
+                     VerticalAlignment="Center" Margin="0,0,6,0"/>
+          <Border Grid.Column="4" Name="NewColor" Width="32" Height="32"
+                  CornerRadius="4" BorderBrush="#555" BorderThickness="1"/>
+
+          <Button Grid.Column="6" Content="OK" Name="OkButton" Padding="20,6"
+                  FontSize="12" FontWeight="Bold" VerticalAlignment="Center"/>
+        </Grid>
+      </Border>
+    </StackPanel>
+  </Border>
+</Window>

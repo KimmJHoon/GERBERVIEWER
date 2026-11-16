@@ -1,0 +1,92 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:GerberViewer.ViewModels"
+             x:Class="GerberViewer.Views.ChecklistView"
+             x:DataType="vm:ChecklistViewModel">
+
+  <Border Background="#1A1A1A" Padding="16">
+    <DockPanel>
+
+      <!-- 상단 툴바 -->
+      <Border DockPanel.Dock="Top" Background="#252525" CornerRadius="6" Padding="12" Margin="0,0,0,12">
+        <DockPanel>
+          <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Spacing="8"
+                      VerticalAlignment="Center">
+            <Button Content="▶ DRC 검사 실행" Command="{Binding RunDrcCommand}"
+                    Background="#2E5B2E" Foreground="White" Padding="16,8" CornerRadius="3"
+                    BorderThickness="0" FontWeight="Bold" FontSize="14"
+                    IsEnabled="{Binding IsReady}"
+                    IsVisible="{Binding !IsRunning}"/>
+          </StackPanel>
+
+          <StackPanel Orientation="Vertical" Spacing="4" VerticalAlignment="Center">
+            <TextBlock Text="{Binding StatusMessage}" Foreground="#AAA" FontSize="13"/>
+            <!-- 진행률 바 + 텍스트 -->
+            <StackPanel IsVisible="{Binding IsRunning}" Spacing="4">
+              <ProgressBar Minimum="0" Maximum="100" Value="{Binding ProgressPercent}"
+                           Height="6" Foreground="#4FC3F7" Background="#333"
+                           CornerRadius="3"/>
+              <TextBlock Text="{Binding ProgressText}" Foreground="#4FC3F7" FontSize="11"/>
+            </StackPanel>
+          </StackPanel>
+        </DockPanel>
+      </Border>
+
+      <!-- 결과 DataGrid -->
+      <DataGrid ItemsSource="{Binding Items}"
+                AutoGenerateColumns="False"
+                CanUserSortColumns="True"
+                CanUserResizeColumns="True"
+                IsReadOnly="True"
+                GridLinesVisibility="Horizontal"
+                BorderThickness="1" BorderBrush="#444"
+                Background="#1E1E1E" Foreground="#CCC"
+                RowBackground="#1E1E1E"
+                IsVisible="{Binding IsReady}">
+        <DataGrid.Columns>
+          <DataGridTextColumn Header="NO" Binding="{Binding No}" Width="70"/>
+          <DataGridTextColumn Header="규칙" Binding="{Binding Description}" Width="*"/>
+
+          <DataGridTemplateColumn Header="해당여부" Width="80">
+            <DataGridTemplateColumn.CellTemplate>
+              <DataTemplate x:DataType="vm:ChecklistItem">
+                <Border Background="{Binding VerdictColor}" CornerRadius="3"
+                        Padding="8,4" HorizontalAlignment="Center" Margin="4">
+                  <TextBlock Text="{Binding VerdictText}" Foreground="White"
+                             FontWeight="Bold" HorizontalAlignment="Center"/>
+                </Border>
+              </DataTemplate>
+            </DataGridTemplateColumn.CellTemplate>
+          </DataGridTemplateColumn>
+
+          <DataGridTextColumn Header="검토내용" Binding="{Binding ReviewComment}" Width="2*"/>
+
+          <DataGridTemplateColumn Header="캡처" Width="210">
+            <DataGridTemplateColumn.CellTemplate>
+              <DataTemplate x:DataType="vm:ChecklistItem">
+                <Button Command="{Binding $parent[DataGrid].((vm:ChecklistViewModel)DataContext).GoToViolationCommand}"
+                        CommandParameter="{Binding}"
+                        Background="Transparent" BorderThickness="0" Padding="2"
+                        IsVisible="{Binding HasCapture}"
+                        Cursor="Hand"
+                        ToolTip.Tip="클릭하면 해당 위치로 이동합니다">
+                  <Image Source="{Binding CaptureImage}" Height="100" Stretch="Uniform"/>
+                </Button>
+              </DataTemplate>
+            </DataGridTemplateColumn.CellTemplate>
+          </DataGridTemplateColumn>
+        </DataGrid.Columns>
+      </DataGrid>
+
+      <!-- 미준비 시 안내 -->
+      <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center"
+                  Spacing="8" IsVisible="{Binding !IsReady}">
+        <TextBlock Text="DRC 체크리스트" FontSize="20" FontWeight="Bold" Foreground="#555"
+                   HorizontalAlignment="Center"/>
+        <TextBlock Text="{Binding StatusMessage}" Foreground="#666" FontSize="14"
+                   HorizontalAlignment="Center"/>
+      </StackPanel>
+
+    </DockPanel>
+  </Border>
+</UserControl>

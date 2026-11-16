@@ -1,0 +1,40 @@
+<Application xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             x:Class="GerberViewer.App"
+             xmlns:local="using:GerberViewer"
+             RequestedThemeVariant="Dark">
+
+    <Application.DataTemplates>
+        <local:ViewLocator/>
+    </Application.DataTemplates>
+
+    <Application.Styles>
+        <FluentTheme />
+        <StyleInclude Source="avares://Avalonia.Controls.DataGrid/Themes/Fluent.xaml"/>
+
+        <!-- Force tab header colors regardless of system theme -->
+        <Style Selector="TabItem">
+          <Setter Property="Foreground" Value="#888"/>
+          <Setter Property="FontSize" Value="14"/>
+        </Style>
+        <Style Selector="TabItem:selected">
+          <Setter Property="Foreground" Value="White"/>
+          <Setter Property="FontWeight" Value="Bold"/>
+        </Style>
+        <Style Selector="TabItem:pointerover">
+          <Setter Property="Foreground" Value="#CCC"/>
+        </Style>
+
+        <!-- Force button colors -->
+        <Style Selector="Button.toolbar">
+          <Setter Property="Background" Value="#383838"/>
+          <Setter Property="Foreground" Value="#CCC"/>
+          <Setter Property="BorderThickness" Value="0"/>
+          <Setter Property="Padding" Value="8,4"/>
+          <Setter Property="CornerRadius" Value="3"/>
+        </Style>
+        <Style Selector="Button.toolbar:pointerover">
+          <Setter Property="Background" Value="#4A4A4A"/>
+        </Style>
+    </Application.Styles>
+</Application>
