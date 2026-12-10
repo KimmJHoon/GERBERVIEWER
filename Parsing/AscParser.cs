@@ -9,8 +9,22 @@ namespace GerberViewer.Parsing;
 /// </summary>
 public partial class AscParser
 {
-    // 나노미터 → mm 변환 계수
-    private const double NM_TO_MM = 1_000_000.0;
+    // PADS BASIC 단위: 1 mil = 38,100 → 1 mm = 1,500,000
+    private const double BASIC_UNITS_PER_MM = 38_100.0 / 0.0254;
+
+    /// <summary>
+    /// 헤더(!PADS-POWERPCB-Vx-BASIC! 등)로부터 좌표 1단위가 몇 mm인지 구합니다.
+    /// BASIC은 UNITS 설정과 무관하게 항상 BASIC 단위이고, MILS/INCHES/METRIC으로
+    /// 내보낸 파일은 좌표가 그 단위 그대로 들어 있습니다.
+    /// </summary>
+    private static double GetMmPerUnit(string header)
+    {
+        var upper = header.ToUpperInvariant();
+        if (upper.Contains("-MILS!")) return 0.0254;
+        if (upper.Contains("-INCHES!") || upper.Contains("-INCH!")) return 25.4;
+        if (upper.Contains("-METRIC!") || upper.Contains("-MM!")) return 1.0;
+        return 1.0 / BASIC_UNITS_PER_MM;
+    }
 
     public AscDesign Parse(string filePath)
     {
@@ -54,13 +68,13 @@ public partial class AscParser
         }
 
         // 섹션 파싱
-        ParseParts(lines, design);
+        ParseParts(lines, design, GetMmPerUnit(lines.Count > 0 ? lines[0] : ""));
         ParseSignals(lines, design);
 
         return design;
     }
 
-    private void ParseParts(List<string> lines, AscDesign design)
+    private void ParseParts(List<string> lines, AscDesign design, double mmPerUnit)
     {
         int startIdx = -1;
         for (int i = 0; i < lines.Count; i++)
@@ -92,31 +106,26 @@ public partial class AscParser
                 continue;
 
             // 부품 라인 파싱: REFDES PACKAGE X Y ORI GLUE MIRROR ...
-            var comp = ParsePartLine(line, design.IsMetric);
+            var comp = ParsePartLine(line, mmPerUnit);
             if (comp != null)
                 design.Components.Add(comp);
         }
     }
 
-    private static AscComponent? ParsePartLine(string line, bool isMetric)
+    private static AscComponent? ParsePartLine(string line, double mmPerUnit)
     {
         var parts = line.Split(new[] { ' ', '\t' }, StringSplitOptions.RemoveEmptyEntries);
         if (parts.Length < 7) return null;
 
         // parts[0]=RefDes, parts[1]=Package, parts[2]=X, parts[3]=Y, parts[4]=Ori, parts[5]=Glue/Side, parts[6]=Mirror
-        if (!double.TryParse(parts[2], out double rawX)) return null;
-        if (!double.TryParse(parts[3], out double rawY)) return null;
-        if (!double.TryParse(parts[4], out double ori)) return null;
+        var inv = System.Globalization.CultureInfo.InvariantCulture;
+        const System.Globalization.NumberStyles num = System.Globalization.NumberStyles.Float;
+        if (!double.TryParse(parts[2], num, inv, out double rawX)) return null;
+        if (!double.TryParse(parts[3], num, inv, out double rawY)) return null;
+        if (!double.TryParse(parts[4], num, inv, out double ori)) return null;
 
-        double x = rawX / NM_TO_MM;
-        double y = rawY / NM_TO_MM;
-
-        // Mils나 Inch 단위인 경우 변환
-        if (!isMetric)
-        {
-            x *= 25.4; // mils to mm (PADS는 mils*1000 저장)
-            y *= 25.4;
-        }
+        double x = rawX * mmPerUnit;
+        double y = rawY * mmPerUnit;
 
         var side = parts[5].Trim().ToUpperInvariant() switch
         {

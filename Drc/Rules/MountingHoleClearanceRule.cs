@@ -25,6 +25,8 @@ public class MountingHoleClearanceRule : IDrcRule
         var mountingHoles = drillLayer.Primitives
             .OfType<DrillHolePrimitive>()
             .Where(h => h.Diameter >= mountingHoleMinDia)
+            // 패널 레일의 tooling 홀처럼 보드 밖에 있는 홀은 고정홀이 아님
+            .Where(h => !context.BoardBoundsDetected || context.BoardBounds!.Value.Contains(h.Center))
             .ToList();
 
         if (mountingHoles.Count == 0)
@@ -53,21 +55,24 @@ public class MountingHoleClearanceRule : IDrcRule
                     if (pb.Right < hole.Center.X - searchDist || pb.Left > hole.Center.X + searchDist) continue;
                     if (pb.Bottom < hole.Center.Y - searchDist || pb.Top > hole.Center.Y + searchDist) continue;
 
-                    float edgeDist = DistanceFromCircleToRect(hole.Center, holeRadius, pb);
+                    // 감싸는 사각형이 아니라 선·원호·패드의 실제 모양까지의 거리
+                    float edgeDist = DrcGeometry.DistanceToCopper(prim, hole.Center) - holeRadius;
 
+                    // 홀과 겹치는 동박(홀 자신의 패드)은 제외하고 가장 가까운 것을 찾음
                     if (edgeDist < closestDist && edgeDist >= 0)
                         closestDist = edgeDist;
-
-                    if (edgeDist >= 0 && edgeDist < minClr && !holeViolated)
-                    {
-                        violations.Add(new DrcViolation
-                        {
-                            X = hole.Center.X, Y = hole.Center.Y,
-                            Detail = $"고정홀 Ø{hole.Diameter:F2}mm, 최소 간격 {edgeDist:F2}mm < {minClearance}mm"
-                        });
-                        holeViolated = true;
-                    }
                 }
+            }
+
+            // 모든 동박을 본 뒤, 실제 최소 간격으로 판정
+            if (closestDist < minClr)
+            {
+                violations.Add(new DrcViolation
+                {
+                    X = hole.Center.X, Y = hole.Center.Y,
+                    Detail = $"고정홀 Ø{hole.Diameter:F2}mm, 최소 간격 {closestDist:F2}mm < {minClearance}mm"
+                });
+                holeViolated = true;
             }
 
             checkedPoints.Add(new DrcViolation
@@ -95,14 +100,5 @@ public class MountingHoleClearanceRule : IDrcRule
             ReviewComment = $"고정홀 Clearance 미달 {violations.Count}/{mountingHoles.Count}건",
             Violations = violations
         };
-    }
-
-    private static float DistanceFromCircleToRect(SKPoint center, float radius, SKRect rect)
-    {
-        float closestX = Math.Clamp(center.X, rect.Left, rect.Right);
-        float closestY = Math.Clamp(center.Y, rect.Top, rect.Bottom);
-        float dx = center.X - closestX;
-        float dy = center.Y - closestY;
-        return MathF.Sqrt(dx * dx + dy * dy) - radius;
     }
 }

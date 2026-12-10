@@ -19,7 +19,8 @@ public static class GerberRenderer
         layer.Bounds = bounds;
 
         using var recorder = new SKPictureRecorder();
-        var canvas = recorder.BeginRecording(bounds);
+        // R-tree: playback skips primitives outside the visible area when zoomed in.
+        var canvas = recorder.BeginRecording(bounds, true);
 
         using var paint = new SKPaint
         {
@@ -27,10 +28,18 @@ public static class GerberRenderer
             Color = layer.Color,
         };
 
+        // Clear-polarity (%LPC) objects erase what was drawn before them in
+        // this layer only, so they are drawn inside the layer's own buffer.
+        var hasClear = layer.Primitives.Any(p => p.IsClear);
+        if (hasClear) canvas.SaveLayer();
+
         foreach (var primitive in layer.Primitives)
         {
+            paint.BlendMode = primitive.IsClear ? SKBlendMode.Clear : SKBlendMode.SrcOver;
             primitive.Render(canvas, paint);
         }
+
+        if (hasClear) canvas.Restore();
 
         return recorder.EndRecording();
     }

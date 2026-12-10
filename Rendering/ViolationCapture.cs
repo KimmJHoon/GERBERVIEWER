@@ -85,6 +85,22 @@ public static class ViolationCapture
                         IsAntialias = true, Color = layer.Color,
                         Style = SKPaintStyle.Stroke, StrokeWidth = hole.Diameter * 0.15f
                     };
+                    if (hole.SlotEnd is SKPoint slotEnd)
+                    {
+                        // Slot: outline of the obround running from Center to SlotEnd
+                        using var centerLine = new SKPath();
+                        centerLine.MoveTo(hole.Center);
+                        centerLine.LineTo(slotEnd);
+                        using var widthPaint = new SKPaint
+                        {
+                            Style = SKPaintStyle.Stroke, StrokeCap = SKStrokeCap.Round,
+                            StrokeWidth = hole.Diameter * 0.85f
+                        };
+                        using var outline = new SKPath();
+                        widthPaint.GetFillPath(centerLine, outline);
+                        canvas.DrawPath(outline, ringPaint);
+                        continue;
+                    }
                     canvas.DrawCircle(hole.Center, hole.Diameter / 2 * 0.85f, ringPaint);
                 }
             }

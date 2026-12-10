@@ -86,6 +86,43 @@ public class DrcContext
     public GerberLayer? TopSilkscreen => Layers.FirstOrDefault(l => l.LayerType == LayerType.TopSilkscreen);
     public GerberLayer? BottomSilkscreen => Layers.FirstOrDefault(l => l.LayerType == LayerType.BottomSilkscreen);
 
+    private SKRect? _boardBounds;
+    private bool _boardBoundsResolved;
+
+    /// <summary>
+    /// 실제 보드 외곽의 범위. 외곽 레이어에 홀 표·치수선·타이틀 블록이 같이
+    /// 들어 있어도 보드 외곽선만 골라냅니다. 찾지 못하면 외곽 레이어 전체
+    /// 범위로 대신하고 <see cref="BoardBoundsDetected"/>가 false가 됩니다.
+    /// </summary>
+    public SKRect? BoardBounds
+    {
+        get
+        {
+            if (!_boardBoundsResolved)
+            {
+                _boardBoundsResolved = true;
+                var found = GerberViewer.Drc.BoardOutlineFinder.Find(BoardOutline, DrillLayer);
+                _boardBoundsDetected = found.HasValue;
+                _boardBounds = found;
+                if (!found.HasValue && BoardOutline != null && !BoardOutline.Bounds.IsEmpty)
+                    _boardBounds = BoardOutline.Bounds;
+            }
+            return _boardBounds;
+        }
+    }
+
+    private bool _boardBoundsDetected;
+
+    /// <summary>실제 보드 외곽선을 가려냈으면 true.</summary>
+    public bool BoardBoundsDetected
+    {
+        get
+        {
+            _ = BoardBounds; // 아직 찾지 않았으면 먼저 찾음
+            return _boardBoundsDetected;
+        }
+    }
+
     /// <summary>
     /// ASC 좌표를 Gerber 좌표로 변환하여 정렬합니다.
     /// 고정홀(HOLE 패키지)과 드릴 큰 홀을 매칭하여 오프셋을 자동 계산합니다.

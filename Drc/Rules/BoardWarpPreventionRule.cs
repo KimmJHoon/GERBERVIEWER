@@ -25,7 +25,8 @@ public class BoardWarpPreventionRule : IDrcRule
         int minHoles = (int)rule.Parameters.GetValueOrDefault("minHoles", 4);
         double mountingHoleMinDia = rule.Parameters.GetValueOrDefault("mountingHoleMinDia", 2.5);
 
-        var boardBounds = outline.Bounds;
+        // 외곽 레이어 전체가 아니라 실제 보드 외곽선의 범위
+        var boardBounds = context.BoardBounds ?? outline.Bounds;
         float width = boardBounds.Width;
         float height = boardBounds.Height;
 
@@ -46,6 +47,8 @@ public class BoardWarpPreventionRule : IDrcRule
         var mountingHoles = drillLayer.Primitives
             .OfType<DrillHolePrimitive>()
             .Where(h => h.Diameter >= mountingHoleMinDia)
+            // 패널 레일의 tooling 홀처럼 보드 밖에 있는 홀은 고정홀이 아님
+            .Where(h => !context.BoardBoundsDetected || boardBounds.Contains(h.Center))
             .ToList();
 
         var markers = mountingHoles.Select(h => new DrcViolation

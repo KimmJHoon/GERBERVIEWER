@@ -102,6 +102,24 @@ public partial class MainViewModel : ViewModelBase
         Checklist.UpdateReadiness(hasGerber, hasAsc, hasRules);
     }
 
+    /// <summary>
+    /// Close the board: remove every layer together with the measurements
+    /// and DRC markers drawn on it. The loaded ASC and rule set are kept.
+    /// </summary>
+    [RelayCommand]
+    private void CloseAll()
+    {
+        LayerPanel.Clear();
+        MeasureLines.Clear();
+        _measureStart = null;
+        DrcMarkers = new List<SKPoint>();
+        Viewport.Reset();
+        UpdateZoomDisplay();
+        UpdateChecklistReadiness();
+        StatusText = "Closed";
+        InvalidateCanvas?.Invoke();
+    }
+
     /// <summary>DRC 검사 실행용 컨텍스트 생성 (ASC↔Gerber 좌표 자동 정렬)</summary>
     public DrcContext CreateDrcContext()
     {
@@ -128,15 +146,20 @@ public partial class MainViewModel : ViewModelBase
 
         try
         {
-            // Reset state for new file
-            Viewport.FlipY = true;
-            Viewport.Reset();
+            bool isAsc = path.EndsWith(".asc", StringComparison.OrdinalIgnoreCase);
+
+            // Reset state for new file (an ASC leaves the Gerber view as it is)
+            if (!isAsc)
+            {
+                Viewport.FlipY = true;
+                Viewport.Reset();
+            }
 
             if (path.EndsWith(".zip", StringComparison.OrdinalIgnoreCase))
             {
                 await LoadZipAsync(path);
             }
-            else if (path.EndsWith(".asc", StringComparison.OrdinalIgnoreCase))
+            else if (isAsc)
             {
                 Settings.AscFilePath = path;
                 try
@@ -171,27 +194,133 @@ public partial class MainViewModel : ViewModelBase
         }
     }
 
+    /// <summary>
+    /// Open several files and/or folders at once. A folder stands for the
+    /// files directly inside it. Two or more Gerber/drill files are loaded as
+    /// one board (replacing what was open), so their names can be read together.
+    /// </summary>
+    public async Task OpenPaths(IReadOnlyList<string> paths)
+    {
+        var files = new List<string>();
+        foreach (var path in paths)
+        {
+            if (Directory.Exists(path))
+                files.AddRange(Directory.GetFiles(path).OrderBy(f => f, StringComparer.OrdinalIgnoreCase));
+            else if (File.Exists(path))
+                files.Add(path);
+        }
+
+        bool IsArchiveOrAsc(string f) =>
+            f.EndsWith(".zip", StringComparison.OrdinalIgnoreCase) ||
+            f.EndsWith(".asc", StringComparison.OrdinalIgnoreCase);
+
+        var boardFiles = files
+            .Where(f => !IsArchiveOrAsc(f) && LayerClassifier.Classify(Path.GetFileName(f)) != null)
+            .ToList();
+        var others = files.Where(IsArchiveOrAsc).ToList();
+
+        // A folder full of board files: its zip copies are not opened on top of them.
+        if (boardFiles.Count >= 2)
+            others = others.Where(f => !f.EndsWith(".zip", StringComparison.OrdinalIgnoreCase)).ToList();
+
+        if (boardFiles.Count == 1)
+        {
+            await OpenFile(boardFiles[0]);
+        }
+        else if (boardFiles.Count >= 2)
+        {
+            IsLoading = true;
+            StatusText = "Loading...";
+            try
+            {
+                Viewport.FlipY = true;
+                Viewport.Reset();
+                LayerPanel.Clear();
+
+                var layers = await Task.Run(() =>
+                {
+                    var entries = boardFiles
+                        .Concat(files.Where(f => LayerClassifier.IsApertureTable(f)))
+                        .Select(f => (Path.GetFileName(f), File.ReadAllBytes(f)))
+                        .ToList();
+                    return LoadEntries(entries);
+                });
+                foreach (var layer in layers)
+                    LayerPanel.AddLayer(layer);
+
+                FitToView();
+                StatusText = $"Loaded {LayerPanel.Layers.Count} layers";
+            }
+            catch (Exception ex)
+            {
+                StatusText = $"Error: {ex.Message}";
+            }
+            finally
+            {
+                IsLoading = false;
+            }
+        }
+
+        foreach (var other in others)
+            await OpenFile(other);
+    }
+
     private async Task LoadZipAsync(string zipPath)
     {
         LayerPanel.Clear();
 
-        await Task.Run(() =>
+        var layers = await Task.Run(() =>
         {
-            // Step 1: Read all ZIP entries into memory sequentially (ZipArchive is NOT thread-safe)
-            var entryBuffers = new List<(string FileName, string DisplayName, LayerType Type, byte[] Data)>();
+            // Read all ZIP entries into memory sequentially (ZipArchive is NOT thread-safe)
+            var entries = new List<(string FileName, byte[] Data)>();
 
             using (var zip = ZipFile.OpenRead(zipPath))
             {
                 foreach (var entry in zip.Entries)
                 {
-                    var result = LayerClassifier.Classify(entry.Name);
-                    if (result == null) continue;
+                    if (LayerClassifier.Classify(entry.Name) == null &&
+                        !LayerClassifier.IsApertureTable(entry.Name)) continue;
 
                     using var stream = entry.Open();
                     using var ms = new MemoryStream();
                     stream.CopyTo(ms);
-                    entryBuffers.Add((entry.Name, result.DisplayName, result.Type, ms.ToArray()));
+                    entries.Add((entry.Name, ms.ToArray()));
                 }
+            }
+
+            return LoadEntries(entries);
+        });
+
+        // Add the layers here, on the UI thread, so that they are in place
+        // before the caller fits the view to them.
+        foreach (var layer in layers)
+            LayerPanel.AddLayer(layer);
+    }
+
+    /// <summary>
+    /// Parse a set of files that belong to one board and add them as layers.
+    /// Runs on a background thread.
+    /// </summary>
+    private static List<GerberLayer> LoadEntries(List<(string FileName, byte[] Data)> entries)
+    {
+            // A separate aperture list, for RS-274-D files that define no apertures
+            IReadOnlyDictionary<int, ApertureDefinition>? apertureTable = null;
+            var tableEntry = entries.FirstOrDefault(e => LayerClassifier.IsApertureTable(e.FileName));
+            if (tableEntry.Data != null)
+            {
+                var table = ApertureTableParser.Parse(System.Text.Encoding.ASCII.GetString(tableEntry.Data));
+                if (table.Count > 0) apertureTable = table;
+            }
+            entries = entries.Where(e => !LayerClassifier.IsApertureTable(e.FileName)).ToList();
+
+            // Step 1: Classify the files together, so the set decides which copper layer is the bottom
+            var classified = LayerClassifier.ClassifyAll(entries.Select(e => e.FileName));
+            var entryBuffers = new List<(string FileName, string DisplayName, LayerType Type, byte[] Data)>();
+            foreach (var (fileName, data) in entries)
+            {
+                var result = classified[fileName];
+                if (result == null) continue;
+                entryBuffers.Add((fileName, result.DisplayName, result.Type, data));
             }
 
             // Step 2: Detect Gerber units from first Gerber file (for drill hint)
@@ -222,7 +351,7 @@ public partial class MainViewModel : ViewModelBase
                 }
                 else
                 {
-                    primitives = new GerberParser().Parse(ms);
+                    primitives = new GerberParser { ExternalApertures = apertureTable }.Parse(ms);
                 }
 
                 if (primitives.Count == 0) return;
@@ -246,17 +375,12 @@ public partial class MainViewModel : ViewModelBase
             });
 
             layers.Sort((a, b) => a.Order.CompareTo(b.Order));
-
-            foreach (var layer in layers)
-            {
-                Avalonia.Threading.Dispatcher.UIThread.Post(() => LayerPanel.AddLayer(layer));
-            }
-        });
+            return layers;
     }
 
     private async Task LoadSingleFileAsync(string filePath)
     {
-        await Task.Run(() =>
+        var loaded = await Task.Run(GerberLayer? () =>
         {
             var fileName = Path.GetFileName(filePath);
             var result = LayerClassifier.Classify(fileName);
@@ -271,11 +395,21 @@ public partial class MainViewModel : ViewModelBase
             }
             else
             {
-                var parser = new GerberParser();
+                // An aperture list next to the file serves RS-274-D Gerber
+                IReadOnlyDictionary<int, ApertureDefinition>? apertureTable = null;
+                var folder = Path.GetDirectoryName(filePath);
+                var tablePath = folder == null ? null : Directory.GetFiles(folder, "*.map").FirstOrDefault();
+                if (tablePath != null)
+                {
+                    var table = ApertureTableParser.Parse(File.ReadAllText(tablePath));
+                    if (table.Count > 0) apertureTable = table;
+                }
+
+                var parser = new GerberParser { ExternalApertures = apertureTable };
                 primitives = parser.Parse(filePath);
             }
 
-            if (primitives.Count == 0) return;
+            if (primitives.Count == 0) return null;
 
             var layer = new GerberLayer
             {
@@ -289,8 +423,11 @@ public partial class MainViewModel : ViewModelBase
 
             layer.Picture = GerberRenderer.BuildPicture(layer);
 
-            Avalonia.Threading.Dispatcher.UIThread.Post(() => LayerPanel.AddLayer(layer));
+            return layer;
         });
+
+        // Added on the UI thread, before the caller fits the view
+        if (loaded != null) LayerPanel.AddLayer(loaded);
     }
 
     private float _viewWidth, _viewHeight;

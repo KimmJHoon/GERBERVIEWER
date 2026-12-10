@@ -1,4 +1,4 @@
-using Avalonia;
+﻿using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Media;
@@ -14,7 +14,19 @@ public class SkiaCanvasView : Control
     private MainViewModel? _viewModel;
     private WriteableBitmap? _bitmap;
     private int _lastWidth, _lastHeight;
-    // _renderPending removed (unused)
+
+    private static readonly SKColor Background = new(30, 30, 30);
+
+    // Last finished picture of the layers, reused as a preview while the
+    // user pans or zooms a board that is slow to redraw.
+    private SKBitmap? _scene;
+    private SKMatrix _sceneMatrix = SKMatrix.Identity;
+    private bool _sceneValid;
+    private double _lastSceneMs;
+    private bool _interacting;
+    private DispatcherTimer? _settleTimer;
+    private const double PreviewThresholdMs = 30;
+    private const double SettleDelayMs = 120;
 
     public static readonly StyledProperty<MainViewModel?> ViewModelProperty =
         AvaloniaProperty.Register<SkiaCanvasView, MainViewModel?>(nameof(ViewModel));
@@ -48,6 +60,9 @@ public class SkiaCanvasView : Control
             Cursor = _viewModel?.IsMeasureMode == true
                 ? new Cursor(StandardCursorType.Cross)
                 : Cursor.Default;
+            // Layers, colors or the view were changed from outside: redraw fully.
+            _interacting = false;
+            _settleTimer?.Stop();
             InvalidateVisual();
         });
     }
@@ -81,46 +96,48 @@ public class SkiaCanvasView : Control
             if (surface == null) return;
 
             var canvas = surface.Canvas;
-            canvas.Clear(new SKColor(30, 30, 30));
+            canvas.Clear(Background);
 
             if (_viewModel != null)
             {
                 var matrix = _viewModel.Viewport.Matrix;
-                canvas.SetMatrix(matrix);
-                using var paint = new SKPaint { IsAntialias = true };
 
-                // All non-drill layers
-                foreach (var layerVm in _viewModel.LayerPanel.Layers)
+                if (_scene == null || _scene.Width != width || _scene.Height != height)
                 {
-                    if (!layerVm.IsVisible || layerVm.Layer.Picture == null) continue;
-                    if (layerVm.LayerType == GerberViewer.Models.LayerType.Drill) continue;
-                    using var cf = SKColorFilter.CreateBlendMode(layerVm.Layer.Color, SKBlendMode.SrcIn);
-                    paint.ColorFilter = cf;
-                    canvas.DrawPicture(layerVm.Layer.Picture, paint);
-                    paint.ColorFilter = null;
+                    _scene?.Dispose();
+                    _scene = new SKBitmap(info);
+                    _sceneValid = false;
                 }
 
-                // Drill holes
-                foreach (var layerVm in _viewModel.LayerPanel.Layers)
+                // While panning or zooming a heavy board, move the last finished
+                // picture instead of redrawing every primitive; the sharp redraw
+                // follows as soon as the movement stops.
+                var usePreview = _interacting && _sceneValid && _lastSceneMs > PreviewThresholdMs
+                                 && _sceneMatrix.TryInvert(out _);
+                if (!usePreview)
                 {
-                    if (!layerVm.IsVisible) continue;
-                    if (layerVm.LayerType != GerberViewer.Models.LayerType.Drill) continue;
-                    var drillColor = layerVm.Layer.Color;
-                    var bgColor = new SKColor(30, 30, 30);
-                    foreach (var prim in layerVm.Layer.Primitives)
+                    var watch = System.Diagnostics.Stopwatch.StartNew();
+                    using (var sceneCanvas = new SKCanvas(_scene))
                     {
-                        if (prim is GerberViewer.Models.DrillHolePrimitive hole)
-                        {
-                            var r = hole.Diameter / 2;
-                            paint.Style = SKPaintStyle.Stroke;
-                            paint.Color = drillColor;
-                            paint.StrokeWidth = r * 0.3f;
-                            paint.ColorFilter = null;
-                            canvas.DrawCircle(hole.Center, r - r * 0.15f, paint);
-                            paint.Style = SKPaintStyle.Fill;
-                            paint.Color = bgColor;
-                            canvas.DrawCircle(hole.Center, r * 0.7f, paint);
-                        }
+                        sceneCanvas.Clear(Background);
+                        DrawScene(sceneCanvas, _viewModel, matrix);
+                    }
+                    _lastSceneMs = watch.Elapsed.TotalMilliseconds;
+                    _sceneMatrix = matrix;
+                    _sceneValid = true;
+                }
+
+                using (var sceneImage = SKImage.FromPixels(_scene.PeekPixels()))
+                {
+                    if (usePreview)
+                    {
+                        _sceneMatrix.TryInvert(out var inverse);
+                        canvas.SetMatrix(matrix.PreConcat(inverse));
+                        canvas.DrawImage(sceneImage, 0, 0, new SKSamplingOptions(SKFilterMode.Linear));
+                    }
+                    else
+                    {
+                        canvas.DrawImage(sceneImage, 0, 0);
                     }
                 }
 
@@ -134,6 +151,92 @@ public class SkiaCanvasView : Control
         }
 
         context.DrawImage(_bitmap, new Rect(0, 0, width, height));
+    }
+
+    /// <summary>
+    /// Mark the view as being moved by the user. The sharp redraw is done
+    /// shortly after the last movement.
+    /// </summary>
+    private void NoteInteraction()
+    {
+        _interacting = true;
+        _settleTimer ??= CreateSettleTimer();
+        _settleTimer.Stop();
+        _settleTimer.Start();
+    }
+
+    private void EndInteraction()
+    {
+        _settleTimer?.Stop();
+        if (!_interacting) return;
+        _interacting = false;
+        InvalidateVisual();
+    }
+
+    private DispatcherTimer CreateSettleTimer()
+    {
+        var timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(SettleDelayMs) };
+        timer.Tick += (_, _) => EndInteraction();
+        return timer;
+    }
+
+    /// <summary>
+    /// Draw all visible layers and drill holes with the given world-to-screen matrix.
+    /// </summary>
+    private static void DrawScene(SKCanvas canvas, MainViewModel viewModel, SKMatrix matrix)
+    {
+        canvas.SetMatrix(matrix);
+        using var paint = new SKPaint { IsAntialias = true };
+
+        // All non-drill layers
+        foreach (var layerVm in viewModel.LayerPanel.Layers)
+        {
+            if (!layerVm.IsVisible || layerVm.Layer.Picture == null) continue;
+            if (layerVm.LayerType == GerberViewer.Models.LayerType.Drill) continue;
+            using var cf = SKColorFilter.CreateBlendMode(layerVm.Layer.Color, SKBlendMode.SrcIn);
+            paint.ColorFilter = cf;
+            canvas.DrawPicture(layerVm.Layer.Picture, paint);
+            paint.ColorFilter = null;
+        }
+
+        // Drill holes
+        foreach (var layerVm in viewModel.LayerPanel.Layers)
+        {
+            if (!layerVm.IsVisible) continue;
+            if (layerVm.LayerType != GerberViewer.Models.LayerType.Drill) continue;
+            var drillColor = layerVm.Layer.Color;
+            var bgColor = Background;
+            foreach (var prim in layerVm.Layer.Primitives)
+            {
+                if (prim is GerberViewer.Models.DrillHolePrimitive hole)
+                {
+                    var r = hole.Diameter / 2;
+                    if (hole.SlotEnd is SKPoint slotEnd)
+                    {
+                        // Slot: same ring look as a hole, stretched along its length
+                        paint.Style = SKPaintStyle.Stroke;
+                        paint.StrokeCap = SKStrokeCap.Round;
+                        paint.ColorFilter = null;
+                        paint.Color = drillColor;
+                        paint.StrokeWidth = r * 2;
+                        canvas.DrawLine(hole.Center, slotEnd, paint);
+                        paint.Color = bgColor;
+                        paint.StrokeWidth = r * 1.4f;
+                        canvas.DrawLine(hole.Center, slotEnd, paint);
+                        paint.StrokeCap = SKStrokeCap.Butt;
+                        continue;
+                    }
+                    paint.Style = SKPaintStyle.Stroke;
+                    paint.Color = drillColor;
+                    paint.StrokeWidth = r * 0.3f;
+                    paint.ColorFilter = null;
+                    canvas.DrawCircle(hole.Center, r - r * 0.15f, paint);
+                    paint.Style = SKPaintStyle.Fill;
+                    paint.Color = bgColor;
+                    canvas.DrawCircle(hole.Center, r * 0.7f, paint);
+                }
+            }
+        }
     }
 
     private static void DrawDrcMarker(SKCanvas canvas, MainViewModel vm, SKMatrix worldToScreen)
@@ -236,6 +339,7 @@ public class SkiaCanvasView : Control
         var pos = e.GetPosition(this);
         _viewModel.Viewport.ZoomAt(e.Delta.Y > 0 ? 1.15f : 1 / 1.15f, (float)pos.X, (float)pos.Y);
         _viewModel.UpdateZoomDisplay();
+        NoteInteraction();
         InvalidateVisual();
         e.Handled = true;
     }
@@ -274,13 +378,17 @@ public class SkiaCanvasView : Control
         if (_viewModel == null) return;
         var pos = e.GetPosition(this);
         if (_viewModel.Viewport.Pan((float)pos.X, (float)pos.Y))
+        {
+            NoteInteraction();
             InvalidateVisual();
+        }
     }
 
     protected override void OnPointerReleased(PointerReleasedEventArgs e)
     {
         base.OnPointerReleased(e);
         _viewModel?.Viewport.EndPan();
+        EndInteraction();
     }
 
     protected override Size MeasureOverride(Size availableSize) => availableSize;

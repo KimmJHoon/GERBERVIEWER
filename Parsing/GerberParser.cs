@@ -12,10 +12,13 @@ namespace GerberViewer.Parsing;
 public class GerberParser
 {
     private readonly Dictionary<int, ApertureDefinition> _apertures = new();
+    private readonly Dictionary<string, ApertureMacro> _macros = new();
     private ApertureDefinition? _currentAperture;
     private SKPoint _currentPos;
     private InterpolationMode _interpolation = InterpolationMode.Linear;
     private bool _regionMode;
+    private bool _multiQuadrant = true; // G75 (default) vs G74 single-quadrant
+    private bool _clearPolarity;        // %LPC
     private SKPath? _regionPath;
     private int _lastOperation; // Track last D01/D02/D03 for implicit repeat
 
@@ -27,18 +30,45 @@ public class GerberParser
 
     private readonly List<GerberPrimitive> _primitives = new();
 
+    /// <summary>
+    /// Apertures from a separate aperture list, in mm. Used only for files
+    /// that define none themselves (RS-274-D).
+    /// </summary>
+    public IReadOnlyDictionary<int, ApertureDefinition>? ExternalApertures { get; set; }
+
     public List<GerberPrimitive> Parse(Stream stream)
     {
         _primitives.Clear();
         _apertures.Clear();
+        _macros.Clear();
         _currentPos = SKPoint.Empty;
         _currentAperture = null;
         _regionMode = false;
+        _multiQuadrant = true;
+        _clearPolarity = false;
         _interpolation = InterpolationMode.Linear;
         _lastOperation = 0;
 
         using var reader = new StreamReader(stream);
         var content = reader.ReadToEnd();
+
+        // RS-274-D: no format, unit or aperture definitions in the file.
+        // Old CAD output of this kind is inch 2.4 with leading zeros dropped
+        // and single-quadrant arcs; apertures come from a separate list.
+        if (!content.Contains("%FS") && !content.Contains("%AD"))
+        {
+            _intDigits = 2;
+            _decDigits = 4;
+            _leadingZeroSuppression = true;
+            _isMetric = false;
+            _multiQuadrant = false;
+            if (ExternalApertures != null)
+            {
+                foreach (var (code, aperture) in ExternalApertures)
+                    _apertures[code] = aperture;
+            }
+        }
+
         var commands = TokenizeCommands(content);
 
         foreach (var cmd in commands)
@@ -55,6 +85,12 @@ public class GerberParser
         return Parse(fs);
     }
 
+    /// <summary>
+    /// Split the file into commands. Extended commands (between % signs) are
+    /// returned with a leading '%'. An aperture macro (%AM...%) is kept as one
+    /// command with its '*' separators, because its body lines only make
+    /// sense together.
+    /// </summary>
     private static List<string> TokenizeCommands(string content)
     {
         var commands = new List<string>();
@@ -68,22 +104,33 @@ public class GerberParser
             {
                 if (inExtended)
                 {
-                    var cmd = current.ToString().Trim();
-                    if (cmd.Length > 0) commands.Add(cmd);
-                    current.Clear();
+                    var block = current.ToString().Trim();
+                    if (block.StartsWith("AM"))
+                    {
+                        commands.Add("%" + block);
+                    }
+                    else
+                    {
+                        foreach (var part in block.Split('*'))
+                        {
+                            var cmd = part.Trim();
+                            if (cmd.Length > 0) commands.Add("%" + cmd);
+                        }
+                    }
                     inExtended = false;
                 }
-                else { inExtended = true; current.Clear(); }
+                else { inExtended = true; }
+                current.Clear();
                 continue;
             }
-            if (c == '*')
+            if (c is '\r' or '\n') continue;
+            if (c == '*' && !inExtended)
             {
                 var cmd = current.ToString().Trim();
                 if (cmd.Length > 0) commands.Add(cmd);
                 current.Clear();
                 continue;
             }
-            if (c is '\r' or '\n') continue;
             current.Append(c);
         }
         return commands;
@@ -93,13 +140,12 @@ public class GerberParser
     {
         if (string.IsNullOrEmpty(cmd)) return;
 
-        // Extended commands
-        if (cmd.StartsWith("FS")) { ParseFormatSpec(cmd); return; }
-        if (cmd.StartsWith("MO")) { _isMetric = cmd.Contains("MM"); return; }
-        if (cmd.StartsWith("AD")) { ParseApertureDefinition(cmd); return; }
-        if (cmd.StartsWith("LP") || cmd.StartsWith("AM") || cmd.StartsWith("SR") ||
-            cmd.StartsWith("IN") || cmd.StartsWith("TF") || cmd.StartsWith("TA") ||
-            cmd.StartsWith("TD") || cmd.StartsWith("TO")) return;
+        if (cmd[0] == '%')
+        {
+            ProcessExtendedCommand(cmd[1..]);
+            return;
+        }
+
         if (cmd.StartsWith("G04")) return;
         if (cmd is "M02" or "M00" or "M01") return;
 
@@ -108,9 +154,22 @@ public class GerberParser
 
         if (cmd == "G36") { StartRegion(); return; }
         if (cmd == "G37") { EndRegion(); return; }
-        if (cmd is "G74" or "G75") return;
+        if (cmd == "G74") { _multiQuadrant = false; return; }
+        if (cmd == "G75") { _multiQuadrant = true; return; }
+        if (cmd == "G70") { _isMetric = false; return; }
+        if (cmd == "G71") { _isMetric = true; return; }
 
         ParseCompoundCommand(cmd);
+    }
+
+    private void ProcessExtendedCommand(string cmd)
+    {
+        if (cmd.StartsWith("FS")) { ParseFormatSpec(cmd); return; }
+        if (cmd.StartsWith("MO")) { _isMetric = cmd.Contains("MM"); return; }
+        if (cmd.StartsWith("AM")) { ParseApertureMacro(cmd); return; }
+        if (cmd.StartsWith("AD")) { ParseApertureDefinition(cmd); return; }
+        if (cmd.StartsWith("LP")) { _clearPolarity = cmd.StartsWith("LPC"); return; }
+        // SR, IN, IP, TF/TA/TO/TD and other extended commands are not used.
     }
 
     private void ParseCompoundCommand(string cmd)
@@ -131,17 +190,20 @@ public class GerberParser
 
         if (string.IsNullOrEmpty(cmd)) return;
 
-        // Pure aperture selection: D10, D29, etc.
+        // D-code on its own: aperture selection (D10 and up) or operation code.
         var dOnlyMatch = Regex.Match(cmd, @"^D(\d+)$");
         if (dOnlyMatch.Success)
         {
             var dCode = int.Parse(dOnlyMatch.Groups[1].Value);
-            if (dCode >= 10) SelectAperture(dCode);
-            return;
+            if (dCode >= 10) { SelectAperture(dCode); return; }
+
+            // D01/D02 alone only set the operation for the coordinates that
+            // follow; D03 alone flashes at the current point.
+            if (dCode != 3) { _lastOperation = dCode; return; }
         }
 
         // Coordinate data with optional D-code
-        if (cmd[0] is 'X' or 'Y' or 'I' or 'D')
+        if (cmd[0] is 'X' or 'Y' or 'I' or 'J' or 'D')
             ParseCoordinateData(cmd);
     }
 
@@ -196,42 +258,47 @@ public class GerberParser
         switch (operation)
         {
             case 1: // D01 - Draw
+                var isArc = _interpolation != InterpolationMode.Linear;
+                var arc = isArc ? ResolveArc(_currentPos, newPos, i ?? 0, j ?? 0) : default;
+
                 if (_regionMode && _regionPath != null)
                 {
                     if (_regionPath.PointCount == 0)
                         _regionPath.MoveTo(_currentPos);
 
-                    if (_interpolation == InterpolationMode.Linear)
-                    {
-                        _regionPath.LineTo(newPos);
-                    }
+                    if (isArc)
+                        AddArcToPath(_regionPath, _currentPos, newPos, arc);
                     else
-                    {
-                        // Arc in region
-                        AddArcToPath(_regionPath, _currentPos, newPos, i ?? 0, j ?? 0);
-                    }
-                }
-                else if (_interpolation == InterpolationMode.Linear)
-                {
-                    var width = _currentAperture?.Parameters.Length > 0
-                        ? _currentAperture.Parameters[0] : 0.254f;
-                    if (!_isMetric) { } // already converted in ParseApertureDefinition
-                    _primitives.Add(new LinePrimitive
-                    {
-                        Start = _currentPos, End = newPos, Width = width,
-                    });
+                        _regionPath.LineTo(newPos);
                 }
                 else
                 {
-                    var arcCenter = new SKPoint(_currentPos.X + (i ?? 0), _currentPos.Y + (j ?? 0));
                     var width = _currentAperture?.Parameters.Length > 0
                         ? _currentAperture.Parameters[0] : 0.254f;
-                    _primitives.Add(new ArcPrimitive
+
+                    if (isArc)
                     {
-                        Start = _currentPos, End = newPos, Center = arcCenter,
-                        Width = width,
-                        IsClockwise = _interpolation == InterpolationMode.ClockwiseArc,
-                    });
+                        AddPrimitive(new ArcPrimitive
+                        {
+                            Start = _currentPos, End = newPos, Center = arc.Center,
+                            Width = width,
+                            IsClockwise = _interpolation == InterpolationMode.ClockwiseArc,
+                            IsFullCircle = arc.IsFullCircle,
+                        });
+                    }
+                    else
+                    {
+                        // A rectangular aperture keeps its orientation along the stroke.
+                        var rectHeight = 0f;
+                        if (_currentAperture is { Shape: ApertureShape.Rectangle, ShapePath: null } rect)
+                            rectHeight = rect.Parameters.Length > 1 ? rect.Parameters[1] : width;
+
+                        AddPrimitive(new LinePrimitive
+                        {
+                            Start = _currentPos, End = newPos, Width = width,
+                            RectHeight = rectHeight,
+                        });
+                    }
                 }
                 break;
 
@@ -243,7 +310,7 @@ public class GerberParser
             case 3: // D03 - Flash
                 if (_currentAperture != null)
                 {
-                    _primitives.Add(new FlashPrimitive
+                    AddPrimitive(new FlashPrimitive
                     {
                         Center = newPos, Aperture = _currentAperture,
                     });
@@ -254,10 +321,89 @@ public class GerberParser
         _currentPos = newPos;
     }
 
-    private void AddArcToPath(SKPath path, SKPoint start, SKPoint end, float ci, float cj)
+    private void AddPrimitive(GerberPrimitive primitive)
     {
-        // Simple approximation: just draw a line for region arcs
-        path.LineTo(end);
+        primitive.IsClear = _clearPolarity;
+        _primitives.Add(primitive);
+    }
+
+    private readonly record struct ArcGeometry(SKPoint Center, float SweepDegrees, bool IsFullCircle);
+
+    /// <summary>
+    /// Find the center and sweep of an arc from its I/J offsets.
+    /// G75 (multi-quadrant): I/J are signed, and an arc that ends where it
+    /// starts is a full circle. G74 (single-quadrant): I/J are unsigned, so
+    /// the center is the one of four candidates that gives an arc of at most
+    /// 90 degrees in the commanded direction.
+    /// </summary>
+    private ArcGeometry ResolveArc(SKPoint start, SKPoint end, float i, float j)
+    {
+        var clockwise = _interpolation == InterpolationMode.ClockwiseArc;
+
+        if (_multiQuadrant)
+        {
+            var center = new SKPoint(start.X + i, start.Y + j);
+            if ((i != 0 || j != 0) && SKPoint.Distance(start, end) < 1e-6f)
+                return new ArcGeometry(center, clockwise ? -360f : 360f, true);
+            return new ArcGeometry(center, SweepDegrees(center, start, end, clockwise), false);
+        }
+
+        ArcGeometry? best = null;
+        var bestError = float.MaxValue;
+        foreach (var sx in new[] { 1f, -1f })
+        {
+            foreach (var sy in new[] { 1f, -1f })
+            {
+                var center = new SKPoint(start.X + sx * Math.Abs(i), start.Y + sy * Math.Abs(j));
+                var sweep = SweepDegrees(center, start, end, clockwise);
+                if (Math.Abs(sweep) > 90.5f) continue;
+
+                var error = Math.Abs(SKPoint.Distance(center, start) - SKPoint.Distance(center, end));
+                if (error < bestError)
+                {
+                    bestError = error;
+                    best = new ArcGeometry(center, sweep, false);
+                }
+            }
+        }
+
+        if (best.HasValue) return best.Value;
+
+        var fallback = new SKPoint(start.X + i, start.Y + j);
+        return new ArcGeometry(fallback, SweepDegrees(fallback, start, end, clockwise), false);
+    }
+
+    private static float SweepDegrees(SKPoint center, SKPoint start, SKPoint end, bool clockwise)
+    {
+        var startAngle = Math.Atan2(start.Y - center.Y, start.X - center.X) * 180 / Math.PI;
+        var endAngle = Math.Atan2(end.Y - center.Y, end.X - center.X) * 180 / Math.PI;
+        var sweep = endAngle - startAngle;
+        if (clockwise && sweep > 0) sweep -= 360;
+        if (!clockwise && sweep < 0) sweep += 360;
+        return (float)sweep;
+    }
+
+    private static void AddArcToPath(SKPath path, SKPoint start, SKPoint end, ArcGeometry arc)
+    {
+        var radius = SKPoint.Distance(arc.Center, start);
+        if (radius < 1e-6f || arc.SweepDegrees == 0)
+        {
+            path.LineTo(end);
+            return;
+        }
+
+        var oval = new SKRect(arc.Center.X - radius, arc.Center.Y - radius,
+                              arc.Center.X + radius, arc.Center.Y + radius);
+        var startAngle = (float)(Math.Atan2(start.Y - arc.Center.Y, start.X - arc.Center.X) * 180 / Math.PI);
+
+        // Keep each piece at 180 degrees or less so a full circle is not
+        // collapsed into nothing.
+        var pieces = (int)Math.Ceiling(Math.Abs(arc.SweepDegrees) / 180f);
+        var step = arc.SweepDegrees / pieces;
+        for (int k = 0; k < pieces; k++)
+            path.ArcTo(oval, startAngle + step * k, step, false);
+
+        path.LineTo(end); // land exactly on the commanded end point
     }
 
     private void ParseFormatSpec(string cmd)
@@ -271,35 +417,80 @@ public class GerberParser
         }
     }
 
+    private void ParseApertureMacro(string cmd)
+    {
+        // "AMNAME*statement*statement*"
+        var parts = cmd.Split('*');
+        var name = parts[0][2..].Trim();
+        if (name.Length == 0) return;
+        _macros[name] = new ApertureMacro(parts.Skip(1));
+    }
+
     private void ParseApertureDefinition(string cmd)
     {
-        var match = Regex.Match(cmd, @"ADD?(\d+)([CROP])(?:,(.+))?");
+        var match = Regex.Match(cmd, @"^ADD(\d+)([A-Za-z_.$][A-Za-z0-9_.$]*)(?:,(.*))?$");
         if (!match.Success) return;
 
         var code = int.Parse(match.Groups[1].Value);
-        var shapeChar = match.Groups[2].Value[0];
+        var name = match.Groups[2].Value;
         var paramStr = match.Groups[3].Success ? match.Groups[3].Value : "";
-
-        var shape = shapeChar switch
-        {
-            'C' => ApertureShape.Circle,
-            'R' => ApertureShape.Rectangle,
-            'O' => ApertureShape.Obround,
-            'P' => ApertureShape.Polygon,
-            _ => ApertureShape.Circle,
-        };
 
         var parameters = paramStr.Length > 0
             ? paramStr.Split('X').Select(s => ParseFloat(s)).ToArray()
             : Array.Empty<float>();
 
-        if (!_isMetric)
-            for (int i = 0; i < parameters.Length; i++)
-                parameters[i] *= 25.4f;
+        var unitScale = _isMetric ? 1f : 25.4f;
+
+        ApertureShape? standard = name switch
+        {
+            "C" => ApertureShape.Circle,
+            "R" => ApertureShape.Rectangle,
+            "O" => ApertureShape.Obround,
+            "P" => ApertureShape.Polygon,
+            _ => null,
+        };
+
+        if (standard == null)
+        {
+            if (!_macros.TryGetValue(name, out var macro)) return;
+
+            var outline = macro.Build(parameters, unitScale);
+            var b = outline.Bounds;
+            _apertures[code] = new ApertureDefinition
+            {
+                Code = code, Shape = ApertureShape.Macro,
+                Parameters = new[] { Math.Max(b.Width, b.Height) },
+                ShapePath = outline,
+            };
+            return;
+        }
+
+        // Scale lengths to mm. Polygon vertex count and rotation are not lengths.
+        var shape = standard.Value;
+        var holeIndex = shape switch
+        {
+            ApertureShape.Circle => 1,
+            ApertureShape.Polygon => 3,
+            _ => 2,
+        };
+        for (int i = 0; i < parameters.Length; i++)
+        {
+            var isLength = shape == ApertureShape.Polygon ? i is 0 or 3 : true;
+            if (isLength) parameters[i] *= unitScale;
+        }
+
+        SKPath? withHole = null;
+        if (parameters.Length > holeIndex && parameters[holeIndex] > 0)
+        {
+            using var body = ApertureDefinition.BuildStandardPath(shape, parameters);
+            using var hole = new SKPath();
+            hole.AddCircle(0, 0, parameters[holeIndex] / 2);
+            withHole = body.Op(hole, SKPathOp.Difference);
+        }
 
         _apertures[code] = new ApertureDefinition
         {
-            Code = code, Shape = shape, Parameters = parameters,
+            Code = code, Shape = shape, Parameters = parameters, ShapePath = withHole,
         };
     }
 
@@ -319,7 +510,7 @@ public class GerberParser
         if (_regionPath != null)
         {
             _regionPath.Close();
-            _primitives.Add(new RegionPrimitive { Path = _regionPath });
+            AddPrimitive(new RegionPrimitive { Path = _regionPath });
         }
         _regionMode = false;
         _regionPath = null;
@@ -329,7 +520,7 @@ public class GerberParser
     {
         var totalDigits = _intDigits + _decDigits;
         var negative = numStr.StartsWith('-');
-        var digits = negative ? numStr[1..] : numStr;
+        var digits = numStr.TrimStart('-', '+');
 
         if (_leadingZeroSuppression)
             digits = digits.PadLeft(totalDigits, '0');

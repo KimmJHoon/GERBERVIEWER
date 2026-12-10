@@ -61,14 +61,10 @@ public partial class MainWindow : Window
         var vm = DataContext as MainViewModel;
         if (vm == null) return;
 
-        foreach (var item in files)
-        {
-            if (item is IStorageFile file)
-            {
-                var path = file.Path.LocalPath;
-                await vm.OpenFileCommand.ExecuteAsync(path);
-            }
-        }
+        // Files and folders dropped together are opened as one board
+        var paths = files.Select(item => item.Path.LocalPath).ToList();
+        if (paths.Count > 0)
+            await vm.OpenPaths(paths);
     }
 
     private async Task<string?> OnBrowseFileRequested(string title, string? filter)
@@ -122,29 +118,34 @@ public partial class MainWindow : Window
         base.OnKeyDown(e);
 
         if (e.Key == Key.O && e.KeyModifiers.HasFlag(KeyModifiers.Control))
+            await ShowOpenDialog();
+    }
+
+    private async void OnOpenClick(object? sender, Avalonia.Interactivity.RoutedEventArgs e)
+        => await ShowOpenDialog();
+
+    private async Task ShowOpenDialog()
+    {
         {
             var vm = DataContext as MainViewModel;
             if (vm == null) return;
 
             var files = await StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
             {
-                Title = "Open Gerber File",
-                AllowMultiple = false,
+                Title = "Open Gerber Files",
+                AllowMultiple = true,
                 FileTypeFilter = new[]
                 {
                     new FilePickerFileType("Gerber/Drill Files")
                     {
-                        Patterns = new[] { "*.zip", "*.pho", "*.gbr", "*.ger", "*.drl" },
+                        Patterns = new[] { "*.zip", "*.pho", "*.gbr", "*.ger", "*.gdo", "*.drl", "*.pun", "*.map" },
                     },
                     FilePickerFileTypes.All,
                 }
             });
 
             if (files.Count > 0)
-            {
-                var path = files[0].Path.LocalPath;
-                await vm.OpenFileCommand.ExecuteAsync(path);
-            }
+                await vm.OpenPaths(files.Select(f => f.Path.LocalPath).ToList());
         }
     }
 }
